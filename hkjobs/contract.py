@@ -36,6 +36,9 @@ class SourceResult:
     status: str                       # ok | failed | skipped
     jobs: list[JobRecord] = field(default_factory=list)
     error: str | None = None
+    # --salary-min 的排除明細（不進 JSON 封套，只供人類摘要說明「為什麼少了幾筆」）。
+    salary_below: int = 0             # 薪金明確低於門檻
+    salary_unknown: int = 0           # 薪金解析不出（Negotiable / 空白），屬「無法判斷」
 
 
 # Windows 下「被重定向」的 stdin 會用 locale 編碼（cp950）去解 UTF-8 位元組，

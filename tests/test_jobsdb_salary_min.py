@@ -17,6 +17,7 @@ import os
 import re
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from base_scraper import BaseScraper
@@ -387,11 +388,16 @@ class TestScrapeAllEndToEnd(unittest.TestCase):
 
     @staticmethod
     def _page(job_id, salary):
+        # 日期必須相對「現在」：寫死 2026-11-14 的話，過了 7 天這條 --days 7
+        # 的測試就會把所有職位濾光而無故變紅（時間炸彈）。
+        listed = (datetime.now(timezone.utc) - timedelta(days=1)).strftime(
+            "%Y-%m-%dT%H:%M:%S.000Z"
+        )
         return {"data": {"jobSearchV7": {"results": {"jobs": [{
             "id": job_id,
             "title": f"Job {job_id}",
             "salary": salary,
-            "listedAt": {"dateTimeUtc": "2026-11-14T00:00:00.000Z"},
+            "listedAt": {"dateTimeUtc": listed},
         }]}}}}
 
     def test_three_pages_are_pushed_and_filtered(self):

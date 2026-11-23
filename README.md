@@ -262,7 +262,7 @@ python -m hkjobs search --source all --keyword 文員 --pages 1 --fill-gaps
 > 也不要一次開多個終端同時跑同一個站。被站方封鎖一次，往往要用「天」來等。
 
 > 🔧 **只想驗證程式邏輯、不想發任何請求？** 跑 `python -m unittest discover -s tests`，
-> 405 個測試、約 11 秒、零網路請求。
+> 420 個測試、約 11 秒、零網路請求。
 
 > 🔒 **文件中的公網 IP 一律遮罩**（如 `1.64.x.x`、`182.239.x.x`），只保留 ASN、電信商、
 > `mobile`／`proxy` 等技術特徵。這些欄位足以說明「換了業者仍被擋」的推論，
@@ -579,7 +579,7 @@ hkjobs search --source all --keyword 文員 --pages 1 --fill-gaps --yes
 | `--out PATH` 且檔案已存在 | **不覆蓋**，直接回 exit 2；確認後加 `--force` 才覆寫（在發請求前就擋下） |
 | 勞工處公司欄全空 | 自動提示「列表頁不含公司名，需 `--detail`」 |
 | `--days` | 只做日期過濾，**保留站方相關性排序**；要日期排序請明確給 `--sort post_dt_desc` |
-| `--salary-min N` | 只保留薪金區間上限至少 N 的職位；摘要會標明「薪金解析不出者已排除」。JobsDB 走站方端，其他站由客戶端兜底 |
+| `--salary-min N` | 只保留薪金區間上限至少 N 的職位；摘要分別標明「薪金不足」與「無法判斷」的筆數。JobsDB 走站方端，其他站由客戶端兜底 |
 | `--pages 0` | 視為用法錯誤 exit 2（不是「0 筆結果」） |
 | 字典值打錯（`--district`／`--category`／`--industry`） | **exit 2 且在發任何請求之前擋下**，印最接近的候選值與 `hkjobs options --source <站> --dimension <維度>`；不會「只印一行 WARNING 就回傳未過濾結果」 |
 | 該站不支援此參數 | 維持既有「警告後忽略」，不報錯、不影響他站；`--source all` 時部分站接受／部分站不接受也只提醒 |
@@ -664,7 +664,7 @@ hkjobs search --source all --keyword 文員 --pages 1 --fill-gaps --yes
 
 `hkjobs --source all` 的人類摘要會自動印出這張表並給建議；`--json` 的 `summary.sources[].coverage` 可程式讀取。
 
-> 註：上表是 **2026-11-11 的 Playwright SSR 歷史實測**，數字保留供對照。2026-11-15 起 JobsDB 預設走 GraphQL 通道，薪金改由 `salary {min,max,period}` 補齊（離線快照 202/202 有薪金）；該通道已於 2026-11-15 做過單頁即時驗證（30 筆、30/30 有薪金），但**多頁翻頁與 SSR fallback 未即時驗證**。指定 `--district` / `--category` / `--sort` 或通道熔斷時仍會退回 SSR，那時上表數字依然適用。
+> 註：上表是 **2026-11-11 的 Playwright SSR 歷史實測**，數字保留供對照。2026-11-15 起 JobsDB 預設走 GraphQL 通道，薪金改由 `salary {min,max,period}` 補齊（離線快照 202/202 有薪金）；該通道已於 2026-11-15 完成即時驗證：單頁 30 筆、30/30 有薪金；`--pages 2` 共 60 筆、零重複（第 1 頁與單頁跑同序）；SSR fallback（`JOBSDB_GRAPHQL=0`）可正常載入、30 張卡與 GraphQL 同序，但該路徑 `salaryrange` 無效、薪金僅 7/30——所以 fallback 下的高薪篩選會嚴重失真。指定 `--district` / `--category` / `--sort` 或通道熔斷時仍會退回 SSR，那時上表數字依然適用。
 
 > 🤖 機器可讀版本：`hkjobs sources --json`（能力表由 `hkjobs/capabilities.py` 提供，與本表同步維護；各站 `notes` 亦收錄上述限制）。
 
@@ -1221,7 +1221,7 @@ log 仍可能只印「未攔截到搜尋 API 回應」（跳轉時序不定，UR
 > 部分全部搬進沙盤**，讓我們不必為了確認一行邏輯而多打一支請求。
 
 ```bash
-python -m unittest discover -s tests -v      # 405 個測試，約 11 秒，零網路請求
+python -m unittest discover -s tests -v      # 420 個測試，約 11 秒，零網路請求
 ```
 
 框架選用**標準庫 `unittest`**（非 pytest）：零安裝、零依賴變更，clone 下來即可跑。
@@ -1458,7 +1458,7 @@ Windows 本機 `core.autocrlf=true`，Git 在取出檔案時會轉成 CRLF；但
 
 ⚠️ **未實測聲明**：搜尋與詳情兩條通道皆以離線快照開發與測試（`tests/test_jobsdb_graphql.py` / `test_jobsdb_graphql_channel.py` / `test_jobsdb_graphql_detail.py`），**開發過程沒有對 JobsDB 發過任何真實請求**。`31 → "30d"` 是由「URL 的 31 = Last 30 days」與 SSR 的 `listedAt:"30d"` 推導；`text` 送中文原字串也未經站方驗證。GraphQL 是未公開介面，schema 隨時可能改，故保留 Playwright fallback。
 
-✅ **2026-11-15 補做的即時單頁驗證**（第一次真實請求，共 6 支 POST、零瀏覽器）：`jobSearchV7` 單頁 30 筆、`listedAt:"7d"` 生效、30/30 有薪金；`jobDetails` 兩筆回 4,391／4,766 字純文字 JD（零 HTML 標籤），合併後 `salary` 保留列表值、`description` 由 103 字的截斷預告換成完整 JD、13 欄齊全。**仍未即時驗證**：SSR fallback 路徑、多頁翻頁、中文關鍵字送 `text`。
+✅ **2026-11-15 補做的即時單頁驗證**（第一次真實請求，共 6 支 POST、零瀏覽器）：`jobSearchV7` 單頁 30 筆、`listedAt:"7d"` 生效、30/30 有薪金；`jobDetails` 兩筆回 4,391／4,766 字純文字 JD（零 HTML 標籤），合併後 `salary` 保留列表值、`description` 由 103 字的截斷預告換成完整 JD、13 欄齊全。同日另完成**多頁翻頁**（`--pages 2` 共 60 筆、零重複，第 1 頁與單頁跑完全同序）與 **SSR fallback**（`JOBSDB_GRAPHQL=0` 可正常載入、無 Cloudflare 阻擋、30 張卡與 GraphQL 同序；該路徑 `salaryrange` 無效、薪金僅 7/30）的實測。**仍未即時驗證**：中文關鍵字送 `text`。
 
 #### 2026-11-15 新增：GraphQL `jobDetails` 詳情通道
 
@@ -1505,7 +1505,7 @@ Windows 本機 `core.autocrlf=true`，Git 在取出檔案時會轉成 CRLF；但
 
 - **`m` 是 monthly**：目前只有 monthly 有實證，故不提供 `--salary-type` 去猜 hourly／annual；`N` 一律視為月薪。
 - **「區間交集」語意**：以區間上限判斷，`$15K–$20K` **算**符合 `--salary-min 17000`，與站方 `salaryMin` 一致；離線 202 筆（站方已套 `salaryMin:"17000m"`）用同一判定全數保留。若你要「保證下限 ≥ N」，請用 CSV 的 `salary_min` 再篩（本參數刻意不從嚴，避免把站方已篩出的職缺二次誤殺）。
-- **無法解析薪金者一律排除**（如 `Negotiable`／`Competitive`），與 `--days` 對「無法判定日期」的處理一致；人類輸出會明確標明，不會靜默混入。
+- **無法解析薪金者一律排除**（如 `Negotiable`／`Competitive`），與 `--days` 對「無法判定日期」的處理一致。人類摘要會把排除筆數拆成兩類印出：`薪金排除（本次取回後再篩）：共 5 筆（薪金不足 3 筆、無法判斷 2 筆）`；有「無法判斷」時另加一行註解說明那是站方沒給薪金、不代表薪金偏低。被排除的筆數不會靜默消失，也**不會**進 JSON 封套（`summary.sources[]` 鍵不變，schemaVersion 仍為 2）。
 - **SSR fallback 的實際代價**：該路徑的列表薪金覆蓋很低（2026-11-15 實測同一頁 30 筆只有 7 筆帶薪金，而 GraphQL 是 30/30），加上 `salaryrange` 無效，所以 fallback ＋ `--salary-min 17000` 會由 30 筆篩到 7 筆，被丟的 23 筆是「無法判斷」而非「薪金不足」。需要準確的薪金篩選時，請確認 GraphQL 通道可用（別設 `JOBSDB_GRAPHQL=0`）。
 - 與 `--days` 獨立：兩者可同時下推；某頁被薪金濾空**不會**提早停翻（相關性排序下後面頁仍可能有符合的職位）。
 - `query.salaryMin` 回顯參數；`schemaVersion` 仍為 2、`jobs[]` 13 欄與 CSV 19 欄不變。

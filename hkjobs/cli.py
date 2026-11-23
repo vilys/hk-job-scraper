@@ -300,7 +300,12 @@ def _run_one(source: str, args: argparse.Namespace) -> SourceResult:
             fmt="json",
         )
         logger.info("[%s] 取得 %d 筆職位。", source, len(jobs))
-        return SourceResult(source, "ok", jobs)
+        salary_stats = getattr(scraper, "salary_filter", None) or {}
+        return SourceResult(
+            source, "ok", jobs,
+            salary_below=int(salary_stats.get("below", 0)),
+            salary_unknown=int(salary_stats.get("unknown", 0)),
+        )
     except Exception as exc:  # noqa: BLE001
         # 爬蟲失敗已是預期內的路徑（會轉成 status=failed / exit 4），
         # 用 error 而非 exception：錯誤全文已在 SourceResult.error，stderr 不必再噴 traceback。
@@ -445,8 +450,29 @@ def _print_human(
     salary_note = f"{with_salary}/{total} 筆有薪金" if total else "0 筆"
     print(f"\n總計：{total} 筆（{salary_note}）")
     if salary_min:
-        print(f"薪金下限：只保留薪金區間上限至少 {salary_min:,} 元的職位；"
-              "薪金解析不出者已排除（時薪／日薪／年薪先換算成月薪）。")
+        print(f"薪金下限：只保留薪金區間上限至少 {salary_min:,} 元的職位"
+              "（時薪／日薪／年薪先換算成月薪）。")
+        # 「排除」有兩種原因，混在一起講會讓求職者誤判市況：
+        # 薪金不足是真篩選結果；無法判斷（Negotiable／空白）是資訊缺口。
+        below = sum(r.salary_below for r in results)
+        unknown = sum(r.salary_unknown for r in results)
+        dropped = below + unknown
+        if dropped:
+            detail = f"薪金不足 {below} 筆"
+            if unknown:
+                detail += f"、無法判斷 {unknown} 筆"
+            line = f"薪金排除（本次取回後再篩）：共 {dropped} 筆（{detail}）"
+            hits = [r for r in results if r.salary_below or r.salary_unknown]
+            if len(hits) > 1:
+                line += "；分布：" + "、".join(
+                    f"{r.name} {r.salary_below + r.salary_unknown}" for r in hits
+                )
+            print(line)
+            if unknown:
+                print("  註：無法判斷＝站方沒給薪金（Negotiable／Competitive／空白），"
+                      "不代表薪金偏低；要連這些一起看，請省略 --salary-min。")
+        else:
+            print("薪金排除：0 筆（取回的職位全部符合門檻）")
     if deduped:
         print(f"去重：合併 {deduped} 筆重複職缺（原始 {raw_total} 筆；"
               "--no-dedup 可保留原始筆數）")

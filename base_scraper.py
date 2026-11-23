@@ -56,6 +56,11 @@ class BaseScraper(ABC):
         self._stats = {"success": 0, "failed": 0, "skipped": 0}
         self._warned_fill_location = False   # --fill-location 不支援時只警告一次
         self.last_error: str | None = None   # 最近一次搜尋頁失敗原因（供呼叫端判定 status=failed）
+        # --salary-min 的排除明細：below = 薪金明確低於門檻，unknown = 薪金解析不出
+        # （Negotiable / Competitive / 空白）。兩者結果都是排除，但原因不同：
+        # 前者是使用者要的篩選，後者是「無法判斷」的損失，必須讓人看得到，
+        # 否則會誤以為站方真的沒有高薪職缺。每輪 scrape_all() 重置。
+        self.salary_filter = {"below": 0, "unknown": 0}
 
     # ---------- 通用工具 ----------
     def _sleep(self, extra: float = 0.0) -> None:
@@ -162,8 +167,9 @@ class BaseScraper(ABC):
             output:       輸出檔案路徑（None 表示不匯出）
             fmt:          json / csv / both
         """
-        # 每次 scrape_all 都是獨立的一輪，先清掉上一輪的失敗記號
+        # 每次 scrape_all 都是獨立的一輪，先清掉上一輪的失敗記號與薪金排除統計
         self.last_error = None
+        self.salary_filter = {"below": 0, "unknown": 0}
 
         # 站方端日期過濾掛載點：有實作 set_days() 的來源可把 --days 直接下推到搜尋請求
         # （linkedin 的 f_TPR、gov_hk 的 criteria.postedDtFr/To…）。
@@ -280,12 +286,24 @@ class BaseScraper(ABC):
             # 無法解析薪金者視為不符合（與 --days 對「無法判定日期」一致）；
             # 本頁被濾空不代表後面頁沒有，故不提早停翻。
             if salary_min is not None:
-                kept = [j for j in jobs if self._meets_salary_min(j, salary_min)]
-                dropped = len(jobs) - len(kept)
+                kept = []
+                below = unknown = 0
+                for j in jobs:
+                    verdict = self._salary_min_verdict(j, salary_min)
+                    if verdict == "keep":
+                        kept.append(j)
+                    elif verdict == "unknown":
+                        unknown += 1
+                    else:
+                        below += 1
+                self.salary_filter["below"] += below
+                self.salary_filter["unknown"] += unknown
+                dropped = below + unknown
                 if dropped:
                     logger.info(
-                        "[%s] 已過濾 %d 筆薪金未達／無法判斷 %d 元的職位。",
-                        self.source, dropped, salary_min,
+                        "[%s] 已過濾 %d 筆薪金未達／無法判斷 %d 元的職位"
+                        "（薪金不足 %d 筆、無法判斷 %d 筆）。",
+                        self.source, dropped, salary_min, below, unknown,
                     )
                 jobs = kept
 
@@ -316,6 +334,23 @@ class BaseScraper(ABC):
         return age is not None and age <= days
 
     @staticmethod
+    def _salary_min_verdict(job: JobRecord, minimum: int) -> str:
+        """客戶端薪金下限判定，回傳 `keep` / `below` / `unknown` 三態。
+
+        三態而非 bool 的理由：`--salary-min` 會排除兩種人——「薪金明確低於門檻」
+        與「薪金寫 Negotiable、根本無法判斷」。對求職者而言，後者是資訊缺口
+        而不是篩選結果，必須能在摘要裡看到筆數，否則會誤判成「市面沒有高薪職缺」。
+
+        判定語意與 `_meets_salary_min` 完全一致（以區間上限判斷是否與 [N, ∞)
+        有交集）；該方法保留給舊呼叫端與測試，這裡是它的細分版本。
+        """
+        low, high, _ = aggregate.parse_salary(str(job.salary or ""))
+        top = high if high is not None else low
+        if top is None:
+            return "unknown"
+        return "keep" if top >= minimum else "below"
+
+    @staticmethod
     def _meets_salary_min(job: JobRecord, minimum: int) -> bool:
         """客戶端薪金下限：以區間上限判斷「與 [N, ∞) 有交集」。
 
@@ -324,16 +359,17 @@ class BaseScraper(ABC):
         但上限達到 N」的職缺。若這裡改用下限判斷，會把站方已篩出的 6/202 筆
         二次誤殺；故取上限（缺上限時用單點值）。解析不出薪金者仍不符合。
         """
-        low, high, _ = aggregate.parse_salary(str(job.salary or ""))
-        top = high if high is not None else low
-        return top is not None and top >= minimum
+        return BaseScraper._salary_min_verdict(job, minimum) == "keep"
 
     def days_since_posted(self, job: JobRecord) -> int | None:
         """回傳職位距今天數；子類可覆寫以解析各自日期格式，無法判定回傳 None。"""
         return None
 
     def report(self) -> dict:
-        return dict(self._stats)
+        data = dict(self._stats)
+        # 讓呼叫端（hkjobs CLI）能取用 --salary-min 的排除明細，而不必另開 API。
+        data["salaryFilter"] = dict(self.salary_filter)
+        return data
 
     # ---------- 資源釋放 ----------
     def close(self) -> None:
